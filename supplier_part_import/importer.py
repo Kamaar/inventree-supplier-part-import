@@ -142,12 +142,13 @@ def search(supplier: str, term: str) -> dict:
         found += [(key, name, r) for r in sold]
 
     existing = existing_by_code(
-        [r.mpn for _, _, r in found] + [r.sku for _, _, r in found] + [a for _, _, r in found for a in aliases(r)]
+        [r.mpn for _, _, r in found] + [a for _, _, r in found for a in aliases(r)],
+        skus=[r.sku for _, _, r in found],
     )
 
-    def first(*codes):
-        for code in codes:
-            parts = existing.get(rules.norm_code(code))
+    def first(sku, *codes):
+        for key in [rules.sku_key(sku)] + [rules.norm_code(code) for code in codes]:
+            parts = existing.get(key)
 
             if parts:
                 return parts[0]
@@ -190,33 +191,53 @@ def aliases(product) -> list[str]:
     return list(getattr(product, 'aliases', None) or [])
 
 
-def existing_by_code(codes: list[str]) -> dict[str, list[dict]]:
-    """InvenTree parts already using one of these codes: {normalized code: [candidates]}.
+def existing_by_code(codes: list[str], skus: list[str] = ()) -> dict[str, list[dict]]:
+    """InvenTree parts already using one of these codes: {key: [candidates]}.
 
-    The codes are compared ignoring separators and case ('8850-1210-7027' ==
-    '885012107027'), on:
+    codes (MPN, other names, searched code; key: rules.norm_code) are compared ignoring
+    separators and case ('8850-1210-7027' == '885012107027'), on:
     - the MPN of the manufacturer parts
     - the SKU of the supplier parts of any supplier (e.g. a Würth part whose SKU is the MPN)
     - the part name (often the MPN)
+
+    skus (supplier SKUs; key: rules.sku_key) are compared exactly with the SKU of the
+    supplier parts: their separators are significant ('568-1234-1-ND' != '568-12341-ND').
     """
     from company.models import ManufacturerPart, SupplierPart
     from part.models import Part
 
     patterns = {rules.norm_code(c): rules.code_regex(c) for c in codes if c}
     patterns = {code: regex for code, regex in patterns.items() if regex}
+    sku_values = {rules.sku_key(s): str(s).strip() for s in skus if s and str(s).strip()}
     found: dict[str, dict[int, tuple]] = {}
+
+    def add_key(key, part, match):
+        if part is not None:
+            current = found.setdefault(key, {}).get(part.pk)
+
+            if current is None or MATCH_PRIORITY[match] < MATCH_PRIORITY[current[1]]:
+                found[key][part.pk] = (part, match)
 
     def add(code_value, part, match):
         code = rules.norm_code(code_value)
 
-        if code in patterns and part is not None:
-            current = found.setdefault(code, {}).get(part.pk)
+        if code in patterns:
+            add_key(code, part, match)
 
-            if current is None or MATCH_PRIORITY[match] < MATCH_PRIORITY[current[1]]:
-                found[code][part.pk] = (part, match)
+    if sku_values:
+        exact = Q()
+
+        for value in sku_values.values():
+            exact |= Q(SKU__iexact=value)
+
+        for sp in SupplierPart.objects.filter(exact).select_related('part'):
+            key = rules.sku_key(sp.SKU)
+
+            if key in sku_values:
+                add_key(key, sp.part, 'SKU')
 
     if not patterns:
-        return {}
+        return _existing_info(found)
 
     def any_of(field):
         query = Q()
@@ -235,6 +256,10 @@ def existing_by_code(codes: list[str]) -> dict[str, list[dict]]:
     for part in Part.objects.filter(any_of('name')):
         add(part.name, part, 'name')
 
+    return _existing_info(found)
+
+
+def _existing_info(found: dict) -> dict[str, list[dict]]:
     return {
         code: [
             existing_part_info(part, match)
@@ -274,19 +299,21 @@ def existing_part_info(part, match: str) -> dict:
     }
 
 
-def existing_candidates(codes: list[str], old_names: list[str] = (), searched: str = '') -> list[dict]:
+def existing_candidates(
+    codes: list[str], old_names: list[str] = (), searched: str = '', skus: list[str] = ()
+) -> list[dict]:
     """All the parts matching any of the codes, best match first, without duplicates.
 
-    old_names: other names of the product (a renamed product: the part may still use
-    the old MPN). searched: the code typed by the user, the weakest match (a keyword
-    search may return other products).
+    codes: the MPN; skus: the supplier SKUs (compared exactly). old_names: other names
+    of the product (a renamed product: the part may still use the old MPN). searched:
+    the code typed by the user, the weakest match (a keyword search may return other products).
     """
     candidates = {}
     labels = {rules.norm_code(c): 'searched code' for c in [searched] if c}
     labels.update({rules.norm_code(c): 'old name' for c in old_names if c})
     labels.update({rules.norm_code(c): None for c in codes if c})
 
-    for code, parts in existing_by_code(list(codes) + list(old_names) + [searched]).items():
+    for code, parts in existing_by_code(list(codes) + list(old_names) + [searched], skus).items():
         for info in parts:
             if labels.get(code):
                 info = {**info, 'match': labels[code]}
@@ -416,7 +443,8 @@ def preview(supplier: str, sku: str, searched: str = '') -> dict:
 
     # Parts already using the MPN or one of the SKUs: the user can update them instead of creating a duplicate
     existing_codes = {
-        'codes': [primary.mpn] + [d.sku for d in sources.values() if d],
+        'codes': [primary.mpn],
+        'skus': [d.sku for d in sources.values() if d],
         'old_names': [a for d in sources.values() if d for a in aliases(d)],
         'searched': searched,
     }
@@ -807,9 +835,10 @@ def create(data: dict, user=None) -> dict:
             # Never create a duplicate by mistake: the user must ask for it explicitly
             codes = cached.get('existing_codes') or {}
             duplicates = existing_candidates(
-                [mpn, primary.sku] + [sources[sp['supplier']].sku for sp in selected] + codes.get('codes', []),
+                [mpn] + codes.get('codes', []),
                 codes.get('old_names', []),
                 codes.get('searched', ''),
+                [primary.sku] + [sources[sp['supplier']].sku for sp in selected] + codes.get('skus', []),
             )
 
             if duplicates and not data.get('create_duplicate'):

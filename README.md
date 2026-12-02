@@ -46,10 +46,12 @@ Menu **Import from supplier**, or `/web/plugin/supplier-part-import/import`.
 ### Products already in InvenTree: no duplicates
 
 Before creating a part the plugin looks for the product in InvenTree, comparing codes without case and separators
-(`8850-1210-7027` = `885012107027`):
+(`8850-1210-7027` = `885012107027`; a decimal point between digits is kept, `SMZ5.6` ≠ `SMZ56`, and `µ` is a `U`):
 
 - the **MPN** of the manufacturer parts;
 - the **SKU** of the supplier parts of **any supplier** (e.g. a part with only a Würth supplier part, whose SKU is the MPN);
+- the **supplier SKUs** of the product, compared **exactly** (only case and surrounding spaces ignored) with the SKUs in
+  InvenTree: in a SKU the separators matter (DigiKey `568-1234-1-ND` is not `568-12341-ND`);
 - the **part name**, often the MPN;
 - the **old names** of a renamed product, reported by DigiKey in `OtherNames` (e.g. a search for 0402ZD224KAT2A returns
   KGM05AR51A224KH, and the part with the old MPN is still found);
@@ -265,8 +267,9 @@ form):
 - only for the users who can create parts, and only for a code in the SKU format of a configured supplier that the
   supplier returns as exactly that product (the other barcodes of the label, order number, quantity…, are ignored);
 - the category of the mappings, otherwise the *Category of the scanned parts* (never a new category tree);
-- an existing part with the same codes (MPN, SKU of another supplier, old name) gets only the missing supplier parts
-  and parameters;
+- an existing part with the same **MPN** or the same **SKU** of another supplier gets only the missing supplier parts
+  and parameters; a part found only by name or old name is a *possible duplicate*: nothing is imported and the app
+  shows *possible duplicate of …: import it from the import page*, where you choose;
 - the import runs in the **background worker** (the supplier requests take 10-20 s, the app gives up after about
   20 s): the scan waits up to 12 s and opens the new part; if the import is still running, the app shows
   *import in progress, scan again in a few seconds* and the next scan opens the part;

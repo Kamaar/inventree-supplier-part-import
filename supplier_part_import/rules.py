@@ -535,13 +535,26 @@ def si_prefixed(number: float) -> list[str]:
 # ---------------------------------------------------------------- misc
 
 
+MICRO = re.compile('[\u00b5\u03bc\u039c]')  # micro sign, Greek mu (small and capital)
+
+
+def sku_key(sku: str) -> str:
+    """A supplier SKU is compared exactly, ignoring only the case and the surrounding spaces.
+
+    The separators of a SKU are significant: DigiKey '568-1234-1-ND' is not '568-12341-ND'.
+    """
+    return 'SKU ' + str(sku or '').strip().upper()
+
+
 def norm_code(code: str) -> str:
     """Normalize a part number for comparisons ('ERA-8AEB470V' == 'ERA8AEB470V').
 
     A decimal point between two digits is part of the value, not a separator:
     '311-1.00KHRCT-ND' (1 kOhm) and '311-10.0KHRCT-ND' (10 kOhm) are not '311-100KHRCT-ND'.
+    The micro sign is a 'U' ('100µF' == '100UF').
     """
-    text = re.sub(r'(?<=\d),(?=\d)', '.', str(code or '').upper())
+    text = MICRO.sub('U', str(code or '')).upper()
+    text = re.sub(r'(?<=\d),(?=\d)', '.', text)
     text = re.sub(r'(?<!\d)\.|\.(?!\d)', '', text)
     return re.sub(r'[^A-Z0-9.]', '', text)
 
@@ -561,7 +574,7 @@ def code_regex(code: str) -> str | None:
     # A superset of the codes with the same norm_code (a '.' may also be a separator):
     # the matches are compared again with norm_code
     separator = '[^A-Za-z0-9]*'
-    chars = ('[.,]' if c == '.' else re.escape(c) for c in normalized)
+    chars = ('[.,]' if c == '.' else '[U\u00b5\u03bc]' if c == 'U' else re.escape(c) for c in normalized)
     return '^' + separator + separator.join(chars) + separator + '$'
 
 

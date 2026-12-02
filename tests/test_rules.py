@@ -191,6 +191,20 @@ def test_code_regex_with_a_decimal_point():
     assert not re.match(regex, '311-100KHRCT-ND', re.IGNORECASE)
 
 
+def test_micro_sign_is_a_u():
+    import re
+
+    assert rules.norm_code('100µF') == rules.norm_code('100μF') == rules.norm_code('100uF') == '100UF'
+    assert re.match(rules.code_regex('100UF 25V'), '100µF-25V', re.IGNORECASE)
+
+
+def test_sku_key_keeps_the_separators():
+    # DigiKey: cut tape of the product 1234, not the product 12341
+    assert rules.sku_key('568-1234-1-ND') != rules.sku_key('568-12341-ND')
+    assert rules.norm_code('568-1234-1-ND') == rules.norm_code('568-12341-ND')
+    assert rules.sku_key(' 296-1234-nd ') == rules.sku_key('296-1234-ND')
+
+
 def test_code_regex_too_short():
     assert rules.code_regex('R1') is None
     assert rules.code_regex('-') is None

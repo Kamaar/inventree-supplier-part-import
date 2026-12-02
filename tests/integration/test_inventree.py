@@ -358,10 +358,65 @@ def test_decimal_point_codes_are_not_duplicates():
     for name, sku in (('IT-RC0603FR-071KL', '311-1.00KHRCT-ND'), ('IT-RC0603FR-0710KL', '311-10.0KHRCT-ND')):
         SupplierPart.objects.create(part=Part.objects.create(name=name, component=True), supplier=digikey, SKU=sku)
 
-    assert importer.existing_candidates(['RC0603FR-07100KL', '311-100KHRCT-ND']) == []
+    assert importer.existing_candidates(['RC0603FR-07100KL'], skus=['311-100KHRCT-ND']) == []
     # The same code written with a comma is still found
     found = importer.existing_candidates(['311-1,00KHRCT-ND'])
     assert [c['name'] for c in found] == ['IT-RC0603FR-071KL']
+
+
+def test_sku_separators_are_significant():
+    """DigiKey 568-1234-1-ND (product 1234) is not 568-12341-ND (product 12341); an MPN still ignores them."""
+    from company.models import Company, ManufacturerPart, SupplierPart
+    from part.models import Part
+
+    digikey = Company.objects.create(name='IT Digi-Key separators', is_supplier=True)
+    nxp = Company.objects.create(name='IT NXP separators', is_manufacturer=True)
+    part = Part.objects.create(name='IT-SEP-12341', component=True)
+    SupplierPart.objects.create(part=part, supplier=digikey, SKU='568-12341-ND')
+    ManufacturerPart.objects.create(part=part, manufacturer=nxp, MPN='IT-SEP-74HC-1G')
+
+    assert importer.existing_candidates(['IT-OTHER-MPN'], skus=['568-1234-1-ND']) == []
+    assert [c['match'] for c in importer.existing_candidates([], skus=[' 568-12341-nd '])] == ['SKU']
+    assert [c['match'] for c in importer.existing_candidates(['IT-SEP-74HC1G'])] == ['MPN']
+
+
+def test_scan_does_not_update_a_possible_duplicate(plugin, monkeypatch):
+    """Scanned code matching a part only by name: not imported (no form to ask), the app shows why."""
+    from company.models import SupplierPart
+
+    from supplier_part_import import scan
+
+    def fake_preview(supplier, sku, searched=''):
+        return {
+            'supplier_parts': [{'supplier': 'mouser', 'sku': '637-IT-DUP', 'include': True}],
+            'existing_part': {'pk': 1, 'IPN': 'IT-IPN-DUP', 'name': 'IT-DUP', 'match': 'name'},
+        }
+
+    monkeypatch.setattr(importer, 'preview', fake_preview)
+    monkeypatch.setattr(importer, 'create', lambda *args, **kwargs: pytest.fail('imported'))
+
+    message = scan.import_scanned_sku('637-IT-DUP', 'mouser')
+    assert 'possible duplicate of IT-IPN-DUP' in message
+    assert not SupplierPart.objects.filter(SKU='637-IT-DUP').exists()
+
+    # The worker result is shown by the app
+    import InvenTree.tasks
+
+    from part_pricing_update import api as pricing_api
+
+    monkeypatch.setattr(InvenTree.tasks, 'offload_task', lambda *args, **kwargs: 'task-it-dup')
+    monkeypatch.setattr(scan, 'task_state', lambda task_id: (True, True, message))
+    monkeypatch.setattr(pricing_api, 'configured_suppliers', lambda: ['mouser'])
+    previous = plugin.get_setting('CREATE_ON_SCAN')
+    plugin.set_setting('CREATE_ON_SCAN', True)
+
+    try:
+        from django.contrib.auth.models import User
+
+        user = User.objects.create_superuser('it-scan-dup', 'it-scan-dup@example.com', 'it-scan-password')
+        assert 'possible duplicate' in plugin.scan('637-IT-DUP', user)['error']
+    finally:
+        plugin.set_setting('CREATE_ON_SCAN', previous)
 
 
 def test_sku_formats_of_the_scanned_codes():
@@ -419,7 +474,7 @@ def test_scanned_sku_creates_the_part_in_the_fallback_category(plugin, clean_map
             'primary': 'mouser',
             'parameter_source': 'mouser',
             'parameter_details': product,
-            'existing_codes': {'codes': ['SMZ24', '637-SMZ24'], 'old_names': [], 'searched': ''},
+            'existing_codes': {'codes': ['SMZ24'], 'skus': ['637-SMZ24'], 'old_names': [], 'searched': ''},
         })
         return {
             'token': token,

@@ -86,8 +86,16 @@ def import_data(proposal: dict) -> dict:
     }
 
 
-class ScanPending(Exception):
+class ScanMessage(Exception):
+    """A message for the user scanning the code (shown by the app as an error)."""
+
+
+class ScanPending(ScanMessage):
     """The import of the scanned code is still running in the worker: the user scans again."""
+
+
+# Without a form, an existing part is updated only when it is surely the same product
+SAFE_MATCHES = ('MPN', 'SKU')
 
 
 SCAN_TASK = 'supplier_part_import.scan.import_scanned_sku'
@@ -104,8 +112,12 @@ def scanned_code(barcode_data) -> str | None:
     return text
 
 
-def import_scanned_sku(text: str, supplier: str, user_pk=None) -> int | None:
-    """Worker task: import the product of the scanned SKU; the pk of the part, None if not imported."""
+def import_scanned_sku(text: str, supplier: str, user_pk=None) -> int | str | None:
+    """Worker task: import the product of the scanned SKU.
+
+    The pk of the part; None if not imported; a message when the user must import it
+    from the import page (a possible duplicate, matched only by name or by another code).
+    """
     from company.models import SupplierPart
     from django.contrib.auth import get_user_model
 
@@ -124,6 +136,13 @@ def import_scanned_sku(text: str, supplier: str, user_pk=None) -> int | None:
     if primary is None or str(primary['sku']).strip().lower() != text.lower():
         logger.info('SupplierPartImport: scan %s not imported (the supplier returned another product)', text)
         return None
+
+    existing = proposal.get('existing_part')
+
+    if existing and existing['match'] not in SAFE_MATCHES:
+        part = existing['IPN'] or existing['name']
+        logger.info('SupplierPartImport: scan %s not imported (possible duplicate %s)', text, part)
+        return f'{text}: possible duplicate of {part} (same {existing["match"]}): import it from the import page'
 
     user = get_user_model().objects.filter(pk=user_pk).first() if user_pk else None
     result = importer.create(import_data(proposal), user=user)
@@ -210,6 +229,9 @@ def create_from_scan(barcode_data, user) -> tuple | None:
         if finished:
             if not success:
                 raise RuntimeError(str(result))
+
+            if isinstance(result, str):
+                raise ScanMessage(result)
 
             return None  # not imported (not found, another product)
 

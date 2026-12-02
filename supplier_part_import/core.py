@@ -132,7 +132,7 @@ class SupplierPartImport(AppMixin, BarcodeMixin, SettingsMixin, UrlsMixin, UserI
 
         try:
             created = scan.create_from_scan(barcode_data, user)
-        except scan.ScanPending as exc:
+        except scan.ScanMessage as exc:
             return {'error': str(exc)}
         except Exception as exc:  # shown to the user instead of a generic scan error
             import logging
