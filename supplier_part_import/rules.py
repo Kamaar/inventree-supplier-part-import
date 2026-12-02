@@ -536,8 +536,14 @@ def si_prefixed(number: float) -> list[str]:
 
 
 def norm_code(code: str) -> str:
-    """Normalize a part number for comparisons ('ERA-8AEB470V' == 'ERA8AEB470V')."""
-    return re.sub(r'[^A-Z0-9]', '', str(code or '').upper())
+    """Normalize a part number for comparisons ('ERA-8AEB470V' == 'ERA8AEB470V').
+
+    A decimal point between two digits is part of the value, not a separator:
+    '311-1.00KHRCT-ND' (1 kOhm) and '311-10.0KHRCT-ND' (10 kOhm) are not '311-100KHRCT-ND'.
+    """
+    text = re.sub(r'(?<=\d),(?=\d)', '.', str(code or '').upper())
+    text = re.sub(r'(?<!\d)\.|\.(?!\d)', '', text)
+    return re.sub(r'[^A-Z0-9.]', '', text)
 
 
 def code_regex(code: str) -> str | None:
@@ -552,8 +558,11 @@ def code_regex(code: str) -> str | None:
     if len(normalized) < 4:
         return None
 
+    # A superset of the codes with the same norm_code (a '.' may also be a separator):
+    # the matches are compared again with norm_code
     separator = '[^A-Za-z0-9]*'
-    return '^' + separator + separator.join(re.escape(c) for c in normalized) + separator + '$'
+    chars = ('[.,]' if c == '.' else re.escape(c) for c in normalized)
+    return '^' + separator + separator.join(chars) + separator + '$'
 
 
 def preferred_result(results: list, mpn: str):

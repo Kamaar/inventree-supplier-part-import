@@ -348,6 +348,22 @@ def test_scan_waits_for_the_import_then_asks_to_scan_again(plugin, monkeypatch):
         plugin.set_setting('CREATE_ON_SCAN', previous)
 
 
+def test_decimal_point_codes_are_not_duplicates():
+    """1 kOhm and 10 kOhm parts (DigiKey 311-1.00KHRCT-ND, 311-10.0KHRCT-ND) are not the 100 kOhm 311-100KHRCT-ND."""
+    from company.models import Company, SupplierPart
+    from part.models import Part
+
+    digikey = Company.objects.create(name='IT Digi-Key decimal', is_supplier=True)
+
+    for name, sku in (('IT-RC0603FR-071KL', '311-1.00KHRCT-ND'), ('IT-RC0603FR-0710KL', '311-10.0KHRCT-ND')):
+        SupplierPart.objects.create(part=Part.objects.create(name=name, component=True), supplier=digikey, SKU=sku)
+
+    assert importer.existing_candidates(['RC0603FR-07100KL', '311-100KHRCT-ND']) == []
+    # The same code written with a comma is still found
+    found = importer.existing_candidates(['311-1,00KHRCT-ND'])
+    assert [c['name'] for c in found] == ['IT-RC0603FR-071KL']
+
+
 def test_sku_formats_of_the_scanned_codes():
     from supplier_part_import.scan import supplier_for_sku
 

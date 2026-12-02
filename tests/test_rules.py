@@ -171,6 +171,26 @@ def test_code_regex(code, stored, match):
     assert bool(re.match(rules.code_regex(code), stored, re.IGNORECASE)) is match
 
 
+def test_decimal_point_is_part_of_the_code():
+    # DigiKey Yageo SKUs: 1 kOhm, 10 kOhm, 100 kOhm
+    codes = {rules.norm_code(c) for c in ('311-1.00KHRCT-ND', '311-10.0KHRCT-ND', '311-100KHRCT-ND')}
+    assert len(codes) == 3
+    assert rules.norm_code('311-1.00KHRCT-ND') == '3111.00KHRCTND'
+    assert rules.norm_code('311-1,00KHRCT-ND') == rules.norm_code('311-1.00KHRCT-ND')
+    # Not between digits: a separator
+    assert rules.norm_code('ERA.8AEB470V') == rules.norm_code('ERA-8AEB470V') == 'ERA8AEB470V'
+    assert rules.norm_code('RC0603FR-07100KL.') == 'RC0603FR07100KL'
+
+
+def test_code_regex_with_a_decimal_point():
+    import re
+
+    regex = rules.code_regex('311-1.00KHRCT-ND')
+    assert re.match(regex, '311-1.00KHRCT-ND', re.IGNORECASE)
+    assert re.match(regex, '311-1,00khrct-nd', re.IGNORECASE)
+    assert not re.match(regex, '311-100KHRCT-ND', re.IGNORECASE)
+
+
 def test_code_regex_too_short():
     assert rules.code_regex('R1') is None
     assert rules.code_regex('-') is None
