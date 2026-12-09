@@ -38,6 +38,11 @@ class SupplierPartImport(AppMixin, BarcodeMixin, SettingsMixin, UrlsMixin, UserI
 
     ADMIN_SOURCE = 'Settings.js:renderImportSettings'
 
+    # Barcode scan (InvenTree >= 1.8 queries the plugins by decreasing priority; ignored before):
+    # the import of an unknown scanned code is the last resort, after every lookup plugin,
+    # including the builtin MPN fallback (-100), so an MPN already in InvenTree is opened instead
+    BARCODE_PRIORITY = -200
+
     SETTINGS = {
         'PROPOSE_IPN': {
             'name': _('Propose IPN'),

@@ -419,6 +419,15 @@ def test_scan_does_not_update_a_possible_duplicate(plugin, monkeypatch):
         plugin.set_setting('CREATE_ON_SCAN', previous)
 
 
+def test_scan_import_is_the_last_barcode_plugin(plugin):
+    """InvenTree >= 1.8 sorts the barcode plugins by priority: the import after every lookup (MPN fallback: -100)."""
+    from plugin import registry
+
+    assert plugin.BARCODE_PRIORITY < -100
+    pricing = registry.get_plugin('part-pricing-update')
+    assert getattr(pricing, 'BARCODE_PRIORITY', 0) > plugin.BARCODE_PRIORITY
+
+
 def test_sku_formats_of_the_scanned_codes():
     from supplier_part_import.scan import supplier_for_sku
 

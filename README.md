@@ -274,6 +274,8 @@ form):
   20 s): the scan waits up to 12 s and opens the new part; if the import is still running, the app shows
   *import in progress, scan again in a few seconds* and the next scan opens the part;
 - the warnings of the import are not shown in the app: check the new part on the web and move it to its category.
+- on InvenTree >= 1.8 the import is the last barcode plugin queried (`BARCODE_PRIORITY` -200): a code found by any
+  other plugin, including the builtin *Manufacturer Part Barcodes* MPN fallback, is opened instead of imported.
 
 A code already in InvenTree (SKU, or IPN as customer part number) is opened by the barcode lookup of
 [inventree-part-pricing-update](https://github.com/Kamaar/inventree-part-pricing-update) (>= 0.4.25).
